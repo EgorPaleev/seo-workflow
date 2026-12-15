@@ -271,6 +271,9 @@ def main():
     ingest.add_argument("files", nargs="+", type=Path)
     ingest.add_argument("--period", default="undated")
     ingest.add_argument("--kind")
+    template = commands.add_parser("report-template", help="Resolve a registered report template")
+    template.add_argument("mode", choices=("monthly", "annual"))
+    template.add_argument("--source")
     commands.add_parser("export")
     commands.add_parser("status")
     history = commands.add_parser("history")
@@ -299,6 +302,22 @@ def main():
                 ]
             export(db, args.project)
             print(dump({"files": results}))
+            return
+        if args.command == "report-template":
+            candidates = db.execute(
+                """SELECT id, original_path, period FROM sources WHERE kind=?
+                   AND (? IS NULL OR id=?) ORDER BY period DESC, id""",
+                (f"report_template_{args.mode}", args.source, args.source),
+            ).fetchall()
+            if not candidates:
+                parser.error(f"No registered {args.mode} report template")
+            source, path, period = candidates[0]
+            if not args.source and sum(row[2] == period for row in candidates) > 1:
+                parser.error("Several templates have the latest period; select --source")
+            template_path = args.project / path
+            if not template_path.is_file():
+                parser.error(f"Template original is unavailable: {template_path}")
+            print(dump({"source": source, "path": str(template_path.resolve()), "period": period}))
             return
         if args.command == "history":
             db.row_factory = sqlite3.Row
