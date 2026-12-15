@@ -98,8 +98,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("brief", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--validated", action="store_true", help="Require a complete audit review")
     args = parser.parse_args()
-    render(json.loads(args.brief.read_text(encoding="utf-8")), args.output, args.brief.parent)
+    brief = json.loads(args.brief.read_text(encoding="utf-8"))
+    if args.validated:
+        from validate_site_plan import validate
+
+        errors = validate(brief)
+        if errors:
+            parser.exit(1, "\n".join(errors) + "\n")
+    render(brief, args.output, args.brief.parent)
 
 
 if __name__ == "__main__":
