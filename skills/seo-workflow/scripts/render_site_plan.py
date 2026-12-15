@@ -8,7 +8,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Mm, Pt
 
 
-def render(brief, output):
+def render(brief, output, asset_dir=Path(".")):
     document = Document()
     section = document.sections[0]
     section.page_width = Mm(210)
@@ -40,6 +40,12 @@ def render(brief, output):
                     row = table.rows[0] if row_index == 0 else table.add_row()
                     for cell, value in zip(row.cells, values):
                         cell.text = value
+            if "image" in task:
+                image_path = asset_dir / task["image"]
+                content_width = section.page_width - section.left_margin - section.right_margin
+                document.add_picture(str(image_path), width=content_width)
+                if task.get("image_caption"):
+                    document.add_paragraph(task["image_caption"], style="Caption")
             document.add_paragraph(task["acceptance"])
     document.save(output)
 
@@ -49,7 +55,7 @@ def main():
     parser.add_argument("brief", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    render(json.loads(args.brief.read_text(encoding="utf-8")), args.output)
+    render(json.loads(args.brief.read_text(encoding="utf-8")), args.output, args.brief.parent)
 
 
 if __name__ == "__main__":
