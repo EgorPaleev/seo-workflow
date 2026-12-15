@@ -5,7 +5,41 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 from docx.shared import Mm, Pt
+
+
+def add_table(document, data, task_title):
+    columns = data["columns"]
+    rows = [columns, *data["rows"]]
+    if not columns or any(len(row) != len(columns) for row in rows):
+        raise ValueError(f"Incorrect number of table cells in {task_title}")
+
+    table = document.add_table(rows=1, cols=len(columns), style="Light Shading Accent 1")
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    for row_index, values in enumerate(rows):
+        row = table.rows[0] if row_index == 0 else table.add_row()
+        for cell, value in zip(row.cells, values):
+            cell.text = value
+
+
+def add_image(document, path, caption):
+    section = document.sections[0]
+    content_width = section.page_width - section.left_margin - section.right_margin
+    picture = document.add_picture(str(path), width=content_width)
+    max_height = Mm(175)
+    if picture.height > max_height:
+        picture.width = round(picture.width * max_height / picture.height)
+        picture.height = max_height
+    if caption:
+        document.paragraphs[-1].paragraph_format.keep_with_next = True
+        document.add_paragraph(caption, style="Caption")
+
+
+def add_labeled_text(document, label, value):
+    paragraph = document.add_paragraph()
+    paragraph.add_run(f"{label}. ").bold = True
+    paragraph.add_run(value)
 
 
 def render(brief, output, asset_dir=Path(".")):
@@ -25,28 +59,30 @@ def render(brief, output, asset_dir=Path(".")):
     document.add_paragraph(brief["period"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
     document.add_paragraph(brief["intro"])
 
+    task_number = 0
     for group in brief["sections"]:
         document.add_heading(group["title"], 1)
         for task in group["tasks"]:
-            document.add_heading(task["title"], 2)
-            document.add_paragraph(task["observation"])
-            document.add_paragraph(task["action"])
+            task_number += 1
+            document.add_heading(f"{task_number}. {task['title']}", 2)
+            for field, label in (("url", "Страница"), ("location", "Место"), ("observation", "Сейчас")):
+                if task.get(field):
+                    add_labeled_text(document, label, task[field])
+            add_labeled_text(document, "Что сделать", task["action"])
             if "table" in task:
-                columns = task["table"]["columns"]
-                table = document.add_table(rows=1, cols=len(columns), style="Light Shading Accent 1")
-                for row_index, values in enumerate([columns, *task["table"]["rows"]]):
-                    if len(values) != len(columns):
-                        raise ValueError(f"Incorrect number of table cells in {task['title']}")
-                    row = table.rows[0] if row_index == 0 else table.add_row()
-                    for cell, value in zip(row.cells, values):
-                        cell.text = value
+                add_table(document, task["table"], task["title"])
             if "image" in task:
-                image_path = asset_dir / task["image"]
-                content_width = section.page_width - section.left_margin - section.right_margin
-                document.add_picture(str(image_path), width=content_width)
-                if task.get("image_caption"):
-                    document.add_paragraph(task["image_caption"], style="Caption")
-            document.add_paragraph(task["acceptance"])
+                add_image(document, asset_dir / task["image"], task.get("image_caption"))
+            for block in task.get("blocks", []):
+                if "title" in block:
+                    document.add_heading(block["title"], 3)
+                for paragraph in block.get("paragraphs", []):
+                    document.add_paragraph(paragraph)
+                if "table" in block:
+                    add_table(document, block["table"], task["title"])
+                if "image" in block:
+                    add_image(document, asset_dir / block["image"], block.get("image_caption"))
+            add_labeled_text(document, "Как проверить", task["acceptance"])
     document.save(output)
 
 
