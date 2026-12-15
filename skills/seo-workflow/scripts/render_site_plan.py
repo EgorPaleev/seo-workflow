@@ -59,6 +59,10 @@ def render(brief, output, asset_dir=Path(".")):
     document.add_paragraph(brief["period"]).alignment = WD_ALIGN_PARAGRAPH.CENTER
     document.add_paragraph(brief["intro"])
 
+    if brief.get("query_coverage"):
+        document.add_heading("Какие запросы прорабатываем", 1)
+        add_table(document, brief["query_coverage"], "Какие запросы прорабатываем")
+
     task_number = 0
     for group in brief["sections"]:
         document.add_heading(group["title"], 1)
@@ -82,6 +86,10 @@ def render(brief, output, asset_dir=Path(".")):
                     add_table(document, block["table"], task["title"])
                 if "image" in block:
                     add_image(document, asset_dir / block["image"], block.get("image_caption"))
+            if task.get("seo_reason"):
+                add_labeled_text(document, "Почему это важно для SEO", task["seo_reason"])
+            if task.get("target_queries"):
+                add_labeled_text(document, "Запросы и страницы", task["target_queries"])
             add_labeled_text(document, "Как проверить", task["acceptance"])
     document.save(output)
 
