@@ -80,14 +80,15 @@ def dump(value):
     return json.dumps(value, ensure_ascii=False, default=str, sort_keys=True)
 
 
-def import_source(db, root, entry):
+def import_source(db, root, entry, data=None):
     path = Path(entry["path"]).expanduser()
     member = entry.get("member")
-    if member:
-        with ZipFile(path) as archive:
-            data = archive.read(member)
-    else:
-        data = path.read_bytes()
+    if data is None:
+        if member:
+            with ZipFile(path) as archive:
+                data = archive.read(member)
+        else:
+            data = path.read_bytes()
     name = Path(member or path.name).name
     if not name or name in {".", ".."}:
         raise ValueError(f"Invalid source filename: {member or path}")
@@ -112,6 +113,42 @@ def import_source(db, root, entry):
             (entry["id"], locator, dump(payload)) for locator, payload in office_records(data, suffix)
         ))
 
+
+
+def source_kind(name):
+    path = Path(name)
+    title = path.stem.casefold()
+    suffix = path.suffix.casefold()
+    if suffix == ".xlsx":
+        if "видимость" in title:
+            return "positions_priority" if "приоритет" in title else "positions_general"
+        if title.startswith("поисковые системы"):
+            return "metrica_search"
+    return {".xlsx": "spreadsheet", ".pptx": "presentation", ".docx": "document"}.get(suffix, "attachment")
+
+
+def ingest_file(db, root, path, period, kind):
+    def store(name, data, member=None):
+        digest = sha256(data).hexdigest()
+        resolved_kind = kind or source_kind(name)
+        existing = db.execute(
+            "SELECT id FROM sources WHERE digest=? AND kind=? AND period=? ORDER BY id LIMIT 1",
+            (digest, resolved_kind, period),
+        ).fetchone()
+        if existing:
+            return {"source": existing[0], "file": name, "status": "reused"}
+        key = sha256(dump([digest, resolved_kind, period]).encode()).hexdigest()
+        entry = {"id": f"file-{key}", "path": str(path), "kind": resolved_kind, "period": period}
+        if member:
+            entry["member"] = member
+        import_source(db, root, entry, data=data)
+        return {"source": entry["id"], "file": name, "status": "imported"}
+
+    if path.suffix.casefold() == ".zip":
+        with ZipFile(path) as archive:
+            members = [item for item in archive.infolist() if not item.is_dir()]
+            return [store(item.filename, archive.read(item), item.filename) for item in members]
+    return [store(path.name, path.read_bytes())]
 
 def import_change(db, item):
     values = (item["id"], item["title"], item["category"], dump(item.get("urls", [])), item["acceptance"])
@@ -230,6 +267,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     importer = commands.add_parser("import")
     importer.add_argument("manifest", type=Path)
+    ingest = commands.add_parser("ingest", help="Register supplied files and ZIP members without a manifest")
+    ingest.add_argument("files", nargs="+", type=Path)
+    ingest.add_argument("--period", default="undated")
+    ingest.add_argument("--kind")
     commands.add_parser("export")
     commands.add_parser("status")
     history = commands.add_parser("history")
@@ -249,6 +290,16 @@ def main():
                     import_change(db, change)
                 for event in manifest.get("events", []):
                     import_event(db, event)
+        if args.command == "ingest":
+            with db:
+                results = [
+                    result
+                    for path in args.files
+                    for result in ingest_file(db, args.project, path, args.period, args.kind)
+                ]
+            export(db, args.project)
+            print(dump({"files": results}))
+            return
         if args.command == "history":
             db.row_factory = sqlite3.Row
             change = db.execute("SELECT * FROM changes WHERE id=?", (args.change_id,)).fetchone()
